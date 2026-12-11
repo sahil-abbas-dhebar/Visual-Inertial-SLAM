@@ -1,0 +1,21 @@
+{
+  "name": "my_session",
+  "title": "My indoor recording",
+  "format": "phyphox",
+  "files": {
+    "video": "recording.mp4",
+    "gyroscope": "Gyroscope.csv",
+    "accelerometer": "Accelerometer.csv",
+    "linear_acceleration": "Linear Acceleration.csv"
+  },
+  "calibration": "calibration/camera_calibration.npz",
+  "camera_imu": {
+    "R_B_C": "android_rear_portrait",
+    "time_offset_s": "auto"
+  },
+  "marker": {
+    "dictionary": "DICT_4X4_50",
+    "length_m": 0.16,
+    "valid_ids": [0, 1, 2, 3, 4, 5, 6]
+  }
+}

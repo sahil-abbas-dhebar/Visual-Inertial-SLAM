@@ -1,0 +1,9 @@
+# IE415 VI-SLAM - Python 3.10 - 3.13
+numpy>=1.24
+scipy>=1.10
+pandas>=2.0
+matplotlib>=3.7
+opencv-contrib-python>=4.8
+flask>=2.3
+cryptography>=41          # only for the HTTPS phone-capture page (--https)
+imageio-ffmpeg>=0.4.9     # browser-playable H.264 annotated video

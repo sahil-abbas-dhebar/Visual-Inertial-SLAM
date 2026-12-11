@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VI-SLAM Studio · IE415</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22 rx=%223%22 fill=%22%23257de0%22/%3E%3Crect x=%224%22 y=%224%22 width=%224%22 height=%224%22 fill=%22white%22/%3E%3Crect x=%229%22 y=%229%22 width=%223%22 height=%223%22 fill=%22white%22/%3E%3C/svg%3E">
+</head>
+<body>
+<header class="top">
+  <div class="brand">VI-SLAM Studio<small>IE415 · ArUco-anchored visual–inertial SLAM</small></div>
+  <nav id="nav">
+    <button data-tab="replay" class="active">Map &amp; replay</button>
+    <button data-tab="acquire">Acquire</button>
+    <button data-tab="process">Process</button>
+    <button data-tab="diag">Diagnostics</button>
+    <button data-tab="reloc">Relocalise</button>
+    <button data-tab="bench">Experiments</button>
+    <button data-tab="req">Requirements</button>
+  </nav>
+  <div class="dsel">Dataset <select id="dsSelect"></select></div>
+</header>
+<main>
+
+<!-- ================= REPLAY ================= -->
+<section class="tab active" id="tab-replay">
+  <h2 id="rpTitle">Map &amp; trajectory replay</h2>
+  <p class="lead" id="rpLead">Annotated camera stream (left) synchronised with the estimated trajectory and ArUco landmark map (centre). Shaded timeline segments are marker-free intervals carried by inertial propagation.</p>
+  <div class="replay">
+    <div class="card videobox">
+      <video id="vid" controls muted playsinline preload="auto"></video>
+      <div class="legend"><span>Playback</span>
+        <div class="seg" id="speedSeg"><button data-s="0.5">0.5×</button><button data-s="1" class="on">1×</button><button data-s="2">2×</button></div>
+      </div>
+    </div>
+    <div class="card mapbox">
+      <div class="maptools">
+        <div class="seg" id="viewSeg"><button data-v="top" class="on">Top-down</button><button data-v="3d">3D</button></div>
+        <label><input type="checkbox" id="cbEll" checked> 2σ ellipses</label>
+        <label><input type="checkbox" id="cbFull" checked> full path</label>
+        <label><input type="checkbox" id="cbBase"> baselines</label>
+        <label><input type="checkbox" id="cbRays" checked> sight lines</label>
+        <span class="muted small" id="mapHint">drag to pan · wheel to zoom</span>
+      </div>
+      <canvas id="map"></canvas>
+      <div class="legend" id="mapLegend"></div>
+    </div>
+    <div class="card side">
+      <div class="mode anch" id="mode">—</div>
+      <div class="statrow"><span>time</span><span id="stT">–</span></div>
+      <div class="statrow"><span>keyframe</span><span id="stK">–</span></div>
+      <div class="statrow"><span>position x, y, z (m)</span><span id="stP">–</span></div>
+      <div class="statrow"><span>heading (deg)</span><span id="stYaw">–</span></div>
+      <div class="statrow"><span>position 1σ (m)</span><span id="stSig">–</span></div>
+      <div class="statrow"><span>visible markers</span><span id="stVis">–</span></div>
+      <div class="statrow"><span>since last marker</span><span id="stGap">–</span></div>
+      <div class="statrow"><span>distance travelled</span><span id="stDist">–</span></div>
+      <h3 style="margin-top:16px">Map</h3>
+      <div id="markerTable" class="small"></div>
+    </div>
+  </div>
+  <div class="card" style="margin-top:14px"><canvas id="timeline"></canvas></div>
+</section>
+
+<!-- ================= ACQUIRE ================= -->
+<section class="tab" id="tab-acquire">
+  <h2>Acquire data</h2>
+  <p class="lead">Three ways to get a dataset into the system. Every dataset is stored as a folder under <code>datasets/</code> with a <code>dataset.json</code> manifest, so it can be replayed through the pipeline as often as needed.</p>
+  <div class="grid g3">
+    <div class="card">
+      <h3>A · Phone capture (camera + IMU)</h3>
+      <ol class="steps">
+        <li>Start the app with <code>run_app_https.bat</code> (or <code>python webapp/server.py --https</code>).</li>
+        <li>Connect the phone to the same Wi-Fi as this laptop.</li>
+        <li>On the phone open <b id="capUrl">https://&lt;laptop-ip&gt;:5000/capture</b> and accept the certificate warning.</li>
+        <li>Tap <i>Enable</i> → <i>Start recording</i>, walk the room, then <i>Stop &amp; upload</i>.</li>
+      </ol>
+      <p class="small muted">Video and accelerometer/gyroscope samples are timestamped by the same browser clock, so camera–IMU sync is exact up to the sensor latency. Alternatively record with phyphox + the camera app and import the files (C).</p>
+    </div>
+    <div class="card live">
+      <h3>B · Live webcam (laptop)</h3>
+      <div class="maptools">
+        <button class="btn primary" id="lvStart">Start</button>
+        <button class="btn" id="lvStop">Stop</button>
+        <button class="btn" id="lvRec">● Record</button>
+        <select id="lvMap"><option value="">no map</option></select>
+      </div>
+      <img id="lvImg" alt="" style="display:none">
+      <div class="small muted" id="lvState">Camera stopped. Live ArUco detection, distance and (with a map selected) relocalisation in the saved map.</div>
+    </div>
+    <div class="card">
+      <h3>C · Import files</h3>
+      <div class="drop">
+        <input type="file" id="upFiles" multiple accept=".zip,.csv,.mp4,.webm,.mov,.json,.npz"><br><br>
+        <input type="text" id="upName" placeholder="dataset name (e.g. room_run2)" style="width:100%"><br><br>
+        <button class="btn primary" id="upBtn">Import dataset</button>
+      </div>
+      <p class="small muted">Accepted: phyphox CSV export (Gyroscope.csv, Accelerometer.csv, Linear Acceleration.csv), a video recorded at the same time, optional dataset.json, or one ZIP with all of them.</p>
+      <div id="upMsg" class="small"></div>
+    </div>
+  </div>
+  <div class="card" style="margin-top:14px"><h3>Sensor status of all datasets</h3><div id="sensorTable"></div></div>
+</section>
+
+<!-- ================= PROCESS ================= -->
+<section class="tab" id="tab-process">
+  <h2>Process a dataset</h2>
+  <p class="lead">Runs the complete offline pipeline: ArUco detection + PnP → visual odometry → camera–IMU time-offset estimation → IMU preintegration → batch VI-SLAM with landmark factors → baselines → marker-outage experiments → persistent map → figures.</p>
+  <div class="grid g2">
+    <div class="card">
+      <h3>Settings</h3>
+      <div class="statrow"><span>Dataset</span><span id="prDs">–</span></div>
+      <div class="statrow"><span>Gyro-bias prior σ (rad/s)</span><span><input type="number" id="prBg" value="0.003" step="0.001" style="width:90px"></span></div>
+      <div class="statrow"><span>Run marker-outage experiments (+40 s)</span><span><input type="checkbox" id="prOut" checked></span></div>
+      <div style="margin-top:12px"><button class="btn primary" id="prRun">Run pipeline</button> <span id="prState" class="pill">idle</span></div>
+      <div id="prSensor" style="margin-top:14px"></div>
+    </div>
+    <div class="card"><h3>Log</h3><div class="log" id="prLog"></div></div>
+  </div>
+</section>
+
+<!-- ================= DIAGNOSTICS ================= -->
+<section class="tab" id="tab-diag">
+  <h2>Diagnostics &amp; evaluation</h2>
+  <p class="lead" id="dgLead"></p>
+  <div class="grid g4" id="dgKpis"></div>
+  <div class="grid g2" style="margin-top:14px">
+    <div class="card"><h3>Baseline comparison (real data, no external ground truth)</h3><div id="dgBase"></div>
+      <p class="small muted">Reference = camera pose implied by each ArUco detection and the batch map, T<sub>WC</sub> = T<sub>WM</sub>(T<sub>CM</sub>)<sup>-1</sup>. Orthogonality = mean deviation of estimated wall angles from multiples of 90° (never imposed by the estimator).</p></div>
+    <div class="card"><h3>Marker-outage experiment (landmark factors withheld)</h3><div id="dgOut"></div></div>
+  </div>
+  <div class="grid g2" style="margin-top:14px">
+    <div class="card"><h3>Factor residuals (whitened RMS)</h3><div id="dgRes"></div></div>
+    <div class="card"><h3>Calibration &amp; synchronisation</h3><div id="dgCal"></div></div>
+  </div>
+  <div class="card" style="margin-top:14px"><h3>Figures</h3><div class="grid g2" id="dgFigs"></div></div>
+</section>
+
+<!-- ================= RELOC ================= -->
+<section class="tab" id="tab-reloc">
+  <h2>Relocalise in a saved map</h2>
+  <p class="lead">Load a persistent marker map (built by an earlier run) and localise another dataset in it. Marker poses are held fixed; inertial propagation carries the pose between detections. Single-frame relocalisation uses T<sub>WC</sub> = T<sub>WM</sub>(T<sub>CM</sub>)<sup>-1</sup> with a multi-marker consensus gate.</p>
+  <div class="card">
+    <div class="maptools">
+      <span>Dataset</span><select id="rlDs"></select>
+      <span>Saved map</span><select id="rlMap"></select>
+      <button class="btn primary" id="rlRun">Relocalise</button>
+      <span id="rlState" class="pill">idle</span>
+    </div>
+    <div class="log" id="rlLog" style="height:160px"></div>
+    <div id="rlRes" style="margin-top:12px"></div>
+  </div>
+</section>
+
+<!-- ================= BENCH ================= -->
+<section class="tab" id="tab-bench">
+  <h2>Experiments</h2>
+  <p class="lead">The five experiments of the handout, run with exact ground truth in a simulated 6 × 4 m room (same estimator, same PnP solver, realistic phone IMU and camera noise, 5 Monte-Carlo seeds each), plus detector tests on the real images. Mean ± standard deviation.</p>
+  <div id="bnTables"></div>
+  <div class="grid g2" style="margin-top:14px" id="bnFigs"></div>
+</section>
+
+<!-- ================= REQUIREMENTS ================= -->
+<section class="tab" id="tab-req">
+  <h2>Handout requirements → evidence</h2>
+  <p class="lead">Minimum functional requirements (Section 6) and user-facing build (Section 7) mapped to where they are demonstrated.</p>
+  <div class="card"><table class="checklist" id="reqTable"></table></div>
+</section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

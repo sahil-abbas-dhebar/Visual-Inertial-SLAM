@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="data:,">
+<title>VI-SLAM Studio · Phone capture</title>
+<style>
+  :root { --bg:#0f1115; --card:#191c22; --line:#2a2f38; --txt:#eef0f3; --mut:#9aa3ae; --acc:#338ced; --rec:#eb6263; --ok:#0aac23; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,system-ui,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--txt); }
+  header { padding:14px 16px 6px; }
+  h1 { font-size:17px; margin:0; } .sub { color:var(--mut); font-size:12px; margin-top:2px; }
+  .wrap { padding:10px 14px 30px; max-width:560px; margin:0 auto; }
+  video { width:100%; border-radius:12px; background:#000; aspect-ratio:9/16; object-fit:cover; max-height:58vh; }
+  .row { display:flex; gap:8px; margin:10px 0; }
+  button { flex:1; font-size:16px; padding:14px; border-radius:12px; border:1px solid var(--line); background:var(--card); color:var(--txt); font-weight:600; }
+  button.primary { background:var(--acc); border-color:var(--acc); }
+  button.rec { background:var(--rec); border-color:var(--rec); }
+  button:disabled { opacity:.4; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:8px 10px; }
+  .stat b { display:block; font-size:18px; font-variant-numeric:tabular-nums; } .stat span { font-size:11px; color:var(--mut); }
+  .msg { font-size:13px; color:var(--mut); margin-top:10px; line-height:1.45; }
+  .ok { color:var(--ok); } .bad { color:var(--rec); }
+  label { font-size:13px; color:var(--mut); } input { width:100%; padding:10px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--txt); font-size:15px; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--rec); margin-right:6px; animation:bl 1s infinite; }
+  @keyframes bl { 50% { opacity:.2; } }
+</style>
+</head>
+<body>
+<header><h1>VI-SLAM Studio · Phone capture</h1><div class="sub">Rear camera + accelerometer + gyroscope, one clock</div></header>
+<div class="wrap">
+  <video id="pv" playsinline muted autoplay></video>
+  <div class="row">
+    <button id="bCam" class="primary">1 · Enable camera &amp; sensors</button>
+  </div>
+  <div class="row">
+    <button id="bStart" class="rec" disabled>2 · Start recording</button>
+    <button id="bStop" disabled>3 · Stop &amp; upload</button>
+  </div>
+  <div class="grid">
+    <div class="stat"><b id="sTime">0.0 s</b><span>recording time</span></div>
+    <div class="stat"><b id="sRate">–</b><span>IMU rate (Hz)</span></div>
+    <div class="stat"><b id="sRows">0</b><span>IMU samples</span></div>
+    <div class="stat"><b id="sCam">–</b><span>camera resolution</span></div>
+  </div>
+  <div style="margin-top:12px"><label>Dataset name (optional)</label><input id="iName" placeholder="e.g. room_run2"></div>
+  <div style="margin-top:8px"><label>Marker side length (m)</label><input id="iL" value="0.16" inputmode="decimal"></div>
+  <div class="msg" id="msg">Hold the phone upright (portrait). Stand still for 2 s after starting, then walk through the room looking at the markers. Revisit the first marker at the end for a loop closure.</div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+let stream=null, rec=null, chunks=[], rows=[], t0=null, recording=false, timer=null, lastRate=[];
+const isiOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+function msg(t, cls) { $('msg').innerHTML = t; $('msg').className = 'msg ' + (cls||''); }
+
+$('bCam').onclick = async () => {
+  try {
+    if (!window.isSecureContext) { msg('This page must be opened over <b>https://</b> for camera and motion sensors. Start the server with <code>--https</code>.', 'bad'); return; }
+    if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+      const p = await DeviceMotionEvent.requestPermission(); if (p !== 'granted') { msg('Motion-sensor permission denied.', 'bad'); return; }
+    }
+    stream = await navigator.mediaDevices.getUserMedia({ audio:false, video:{ facingMode:{ideal:'environment'}, width:{ideal:1080}, height:{ideal:1920}, frameRate:{ideal:30} } });
+    $('pv').srcObject = stream;
+    const s = stream.getVideoTracks()[0].getSettings();
+    $('sCam').textContent = (s.width||'?') + '×' + (s.height||'?') + ' @' + Math.round(s.frameRate||0);
+    window.addEventListener('devicemotion', onMotion);
+    $('bStart').disabled = false; msg('Camera and sensors ready. Press <b>Start recording</b>.', 'ok');
+  } catch (e) { msg('Could not start camera: ' + e, 'bad'); }
+};
+
+function onMotion(e) {
+  const now = performance.now();
+  lastRate.push(now); if (lastRate.length > 60) lastRate.shift();
+  if (lastRate.length > 5) $('sRate').textContent = Math.round(1000 * (lastRate.length-1) / (lastRate[lastRate.length-1]-lastRate[0]));
+  if (!recording) return;
+  const g = e.accelerationIncludingGravity || {}, a = e.acceleration || {}, r = e.rotationRate || {};
+  const s = isiOS ? -1 : 1;                 // iOS reports the opposite sign convention
+  const D2R = Math.PI / 180;
+  rows.push([((now - t0)/1000).toFixed(5), s*(g.x??NaN), s*(g.y??NaN), s*(g.z??NaN), s*(a.x??NaN), s*(a.y??NaN), s*(a.z??NaN),
+             (r.beta??NaN)*D2R, (r.gamma??NaN)*D2R, (r.alpha??NaN)*D2R].join(','));
+  if (rows.length % 25 === 0) $('sRows').textContent = rows.length;
+}
+
+$('bStart').onclick = () => {
+  chunks = []; rows = [];
+  const types = ['video/mp4;codecs=avc1', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+  const mt = types.find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
+  rec = new MediaRecorder(stream, mt ? { mimeType: mt, videoBitsPerSecond: 6e6 } : {});
+  rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  rec.onstart = () => { t0 = performance.now(); recording = true; };   // video t=0 == IMU t=0
+  rec.start(500);
+  $('bStart').disabled = true; $('bStop').disabled = false;
+  const st = performance.now();
+  timer = setInterval(() => { $('sTime').innerHTML = '<span class="dot"></span>' + ((performance.now()-st)/1000).toFixed(1) + ' s'; }, 100);
+  msg('Recording… keep the phone upright and move smoothly.');
+};
+
+$('bStop').onclick = () => {
+  recording = false; clearInterval(timer);
+  rec.onstop = async () => {
+    const blob = new Blob(chunks, { type: rec.mimeType || 'video/webm' });
+    const fd = new FormData();
+    fd.append('video', blob, 'video');
+    fd.append('imu', 't,ax,ay,az,lax,lay,laz,gx,gy,gz\n' + rows.join('\n'));
+    fd.append('name', $('iName').value.trim());
+    fd.append('meta', JSON.stringify({ userAgent: navigator.userAgent, mimeType: rec.mimeType, marker_length: parseFloat($('iL').value)||0.16,
+      settings: stream.getVideoTracks()[0].getSettings(), imu_rows: rows.length }));
+    msg('Uploading ' + (blob.size/1e6).toFixed(1) + ' MB …');
+    try {
+      const r = await fetch('/api/capture/upload', { method:'POST', body: fd });
+      const j = await r.json();
+      msg('Saved as dataset <b>' + j.dataset + '</b> (' + j.imu_rows + ' IMU samples). Process it from the laptop: <i>Process</i> tab.', 'ok');
+    } catch (e) { msg('Upload failed: ' + e, 'bad'); }
+    $('bStart').disabled = false; $('bStop').disabled = true;
+  };
+  rec.stop();
+};
+</script>
+</body>
+</html>
