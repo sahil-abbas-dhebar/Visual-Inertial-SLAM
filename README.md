@@ -108,6 +108,4 @@ Real-world position errors reported during development were measured against mar
 - The HTTPS capture page is intended for a trusted local network. The Flask development server has no authentication; do not expose it directly to the public internet.
 - The repository does not include student names, student IDs, personal file paths, or course-submission PDFs.
 
-## Notes
 
-This repository does not include a `LICENSE` file. Add a license only after deciding which reuse permissions you want to grant.
